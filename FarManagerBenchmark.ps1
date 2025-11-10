@@ -157,9 +157,11 @@ function Set-FarSystemCopyConfig {
 
 function Measure-FarCopy {
     param(
+        [string]$SourceDir,
         [string]$SourceFile,
         [string]$DestFolder,
-        [string]$Priority
+        [string]$Priority,
+        [int]$Iteration
     )
     
     # Установка приоритета
@@ -172,7 +174,10 @@ function Measure-FarCopy {
         Remove-Item $destPath -Force
     }
 
-    $currentPanel = Get-ChildItem -Path (Get-Location) -File | Sort-Object Name
+    $currentPanel = Get-ChildItem -Path ($SourceDir) -File | Sort-Object Name
+
+    Write-Host "currentPanel: $currentPanel"
+
     $FileIndex = 0
     for ($i = 0; $i -lt $currentPanel.Count; $i++) {
         if ($currentPanel[$i].Name -eq $fileName) {
@@ -186,7 +191,7 @@ function Measure-FarCopy {
     
     # Подготовка Far к копированию DOWN_ARROW until correct file -> F5 -> ENTER 
     Start-Sleep -Milliseconds 300
-    if ($FileIndex -gt 0) {
+    if ($FileIndex -gt 0 -and $Iteration -eq 1) {
         for ($i = 0; $i -lt $FileIndex; $i++) {
             [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
             Start-Sleep -Milliseconds 100
@@ -338,8 +343,9 @@ function Start-Benchmark {
     # Создание тестовых файлов
     Write-Host "Создание тестовых файлов..."
     $testFiles = @{}
+    $idx = 1
     foreach ($size in $FileSizes) {
-        $fileName = "testfile_$($size/1GB)GB.dat"
+        $fileName = "testfile_$($idx)_$($size/1GB)GB.dat"
         $filePath = Join-Path $directories.Source $fileName
         
         if (-not (Test-Path $filePath)) {
@@ -348,6 +354,7 @@ function Start-Benchmark {
         }
         
         $testFiles[$size] = $filePath
+        $idx += 1
     }
     
     # Запуск Far Manager
@@ -383,7 +390,7 @@ function Start-Benchmark {
                 for ($i = 1; $i -le $Iterations; $i++) {
                     Write-Host "  Итерация $i..."
                     
-                    $copyTime = Measure-FarCopy -SourceFile $filePath -DestFolder $directories.Destination -Priority $priority
+                    $copyTime = Measure-FarCopy -SourceDir $directories.Source -SourceFile $filePath -DestFolder $directories.Destination -Priority $priority -Iteration $i
                     
                     if ($copyTime) {
                         $result = [BenchmarkResult]::new(
