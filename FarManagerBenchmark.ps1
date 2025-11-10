@@ -1,20 +1,11 @@
 param(
-    [int[]]$FileSizes = @(100MB, 200MB),  # Меньшие размеры для теста
-    [string[]]$Priorities = @("Normal", "Low"),
-    [int]$Iterations = 2,
+    [int[]]$FileSizes = @(1GB, 4GB, 10GB),
+    [string[]]$Priorities = @("Low", "Normal", "High", "RealTime"),
+    [int]$Iterations = 5,
     [string]$TestPath = "C:\FarBenchmarkTest",
     [string]$FarPath = "C:\Program Files\Far Manager\Far.exe",
     [string]$OutputCsvPath = "FarBenchmark_Results.csv"
 )
-
-# param(
-#     [int[]]$FileSizes = @(1GB, 4GB, 10GB),
-#     [string[]]$Priorities = @("Low", "Normal", "High", "RealTime"),
-#     [int]$Iterations = 3,
-#     [string]$TestPath = "C:\FarBenchmark",
-#     [string]$FarPath = "C:\Program Files\Far Manager\Far.exe",
-#     [string]$OutputCsvPath = "FarBenchmark_Results.csv"
-# )
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -107,7 +98,16 @@ function Set-FarPriority {
     $process = Get-Process -Name "far" -ErrorAction SilentlyContinue
     if ($process) {
         $process.PriorityClass = $priorityMap[$Priority]
-        Write-Host "Установлен приоритет Far: $Priority"
+        
+        # Verify the change
+        $updatedProcess = Get-Process -Id $process.Id
+        if ($updatedProcess.PriorityClass -eq $priorityMap[$Priority]) {
+            Write-Host "Priority successfully set to: $Priority"
+            return $true
+        } else {
+            Write-Warning "Failed to set priority. Current: $($updatedProcess.PriorityClass)"
+            return $false
+        }
     }
 }
 
