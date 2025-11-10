@@ -1,5 +1,5 @@
 param(
-    [int[]]$FileSizes = @(1GB, 4GB, 10GB),
+    [int64[]]$FileSizes = @(1GB, 4GB, 10GB),
     [string[]]$Priorities = @("Low", "Normal", "High", "RealTime"),
     [int]$Iterations = 5,
     [string]$TestPath = "C:\FarBenchmarkTest",
@@ -72,9 +72,14 @@ function New-TestFile {
         $buffer = New-Object byte[] $chunkSize
         $rng = New-Object System.Random
         
-        for ($bytesWritten = 0; $bytesWritten -lt $Size; $bytesWritten += $chunkSize) {
+        for ([int64]$bytesWritten = 0; $bytesWritten -lt $Size; $bytesWritten += $chunkSize) {
             $rng.NextBytes($buffer)
-            $writeSize = [Math]::Min($chunkSize, $Size - $bytesWritten)
+            $remaining = $Size - $bytesWritten
+            if ($remaining -lt $chunkSize) {
+                $writeSize = $remaining
+            } else {
+                $writeSize = $chunkSize
+            }
             $stream.Write($buffer, 0, $writeSize)
         }
     }
@@ -166,12 +171,13 @@ function Measure-FarCopy {
     
     # Установка приоритета
     Set-FarPriority -Priority $Priority
+    Start-Sleep -Milliseconds 500
     
     # Очистка целевой папки
     $fileName = [System.IO.Path]::GetFileName($SourceFile)
     $destPath = Join-Path $DestFolder $fileName
     if (Test-Path $destPath) {
-        Remove-Item $destPath -Force
+        Remove-Item $destPath -Force | Out-Null
     }
 
     $currentPanel = Get-ChildItem -Path ($SourceDir) -File | Sort-Object Name
@@ -189,8 +195,8 @@ function Measure-FarCopy {
 
     Write-Host "Индекс файла $fileName = $FileIndex"
     
-    # Подготовка Far к копированию DOWN_ARROW until correct file -> F5 -> ENTER 
-    Start-Sleep -Milliseconds 300
+    # Подготовка Far к копированию DOWN until correct file -> F5 -> ENTER 
+    Start-Sleep -Milliseconds 1000
     if ($FileIndex -gt 0 -and $Iteration -eq 1) {
         for ($i = 0; $i -lt $FileIndex; $i++) {
             [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
@@ -237,7 +243,7 @@ function Measure-FarCopy {
     }
 
     # Очистка копированного файла TAB -> F8 -> ENTER
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds $([math]::Max($waitTime, 2))
     [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Переключение на противоположную панель
     Start-Sleep -Milliseconds 300
     [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")   # Перемещение на файл
@@ -245,7 +251,7 @@ function Measure-FarCopy {
     [System.Windows.Forms.SendKeys]::SendWait("{F8}")     # Удаление
     Start-Sleep -Milliseconds 300
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")  # Подтверждение удаления
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 1000
     [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Возврат на исходную панель
     
     return $stopwatch.Elapsed.TotalSeconds
@@ -350,7 +356,7 @@ function Start-Benchmark {
         
         if (-not (Test-Path $filePath)) {
             Write-Host "Создание файла: $fileName"
-            New-TestFile -Path $filePath -Size $size
+            # New-TestFile -Path $filePath -Size $size # TEMP DISABLED
         }
         
         $testFiles[$size] = $filePath
@@ -382,16 +388,16 @@ function Start-Benchmark {
         
         foreach ($priority in $Priorities) {
             Write-Host "`nПриоритет: $priority" -ForegroundColor Green
-
-            # рестарт курсора
-            foreach ($fileSize in $FileSizes) {
-                Start-Sleep -Milliseconds 100
-                [System.Windows.Forms.SendKeys]::SendWait("{UP}")
-            }
             
             foreach ($fileSize in $FileSizes) {
                 $filePath = $testFiles[$fileSize]
-                Write-Host "Размер файла: $($fileSize/1GB) GB"
+                Write-Host "Размер файла: $([math]::Round($fileSize/1GB, 4)) GB"
+
+                # рестарт курсора
+                foreach ($fileSize in $FileSizes) {
+                    Start-Sleep -Milliseconds 100
+                    [System.Windows.Forms.SendKeys]::SendWait("{UP}")
+                }
                 
                 for ($i = 1; $i -le $Iterations; $i++) {
                     Write-Host "  Итерация $i..."
@@ -399,23 +405,24 @@ function Start-Benchmark {
                     $copyTime = Measure-FarCopy -SourceDir $directories.Source -SourceFile $filePath -DestFolder $directories.Destination -Priority $priority -Iteration $i
                     
                     if ($copyTime) {
-                        $result = [BenchmarkResult]::new(
-                            $priority,
-                            "$($fileSize/1GB)GB",
-                            $i,
-                            $copyTime,
-                            $useSystemCopy,
-                            (Get-Date)
-                        )
+                        if ($copyTime -is [array]) {
+                            $copyTime = $copyTime[1]
+                        }
+
+                        $result = [BenchmarkResult]::new()
+                        $result.Priority = $priority
+                        $result.FileSize = "$([math]::Round($fileSize/1GB, 4)) GB"
+                        $result.Iteration = $i
+                        $result.CopyTime = $copyTime
+                        $result.UseSystemCopy = $useSystemCopy
+                        $result.Timestamp = (Get-Date)
                         [void]$results.Add($result)
                         
                         Write-Host "    Время копирования: $([math]::Round($copyTime, 4)) секунд" -ForegroundColor Cyan
                     }
                     
-                    # Ожидание между итерациями
-                    if ($i -lt $Iterations) {
-                        Start-Sleep -Seconds 3
-                    }
+                    Start-Sleep -Seconds 3
+                    
                 }
                 
                 # Очистка после каждого размера файла
