@@ -382,6 +382,12 @@ function Start-Benchmark {
         
         foreach ($priority in $Priorities) {
             Write-Host "`nПриоритет: $priority" -ForegroundColor Green
+
+            # рестарт курсора
+            foreach ($fileSize in $FileSizes) {
+                Start-Sleep -Milliseconds 100
+                [System.Windows.Forms.SendKeys]::SendWait("{UP}")
+            }
             
             foreach ($fileSize in $FileSizes) {
                 $filePath = $testFiles[$fileSize]
