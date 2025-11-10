@@ -339,7 +339,7 @@ function Start-Benchmark {
         
         if (-not (Test-Path $filePath)) {
             Write-Host "Создание файла: $fileName"
-            # New-TestFile -Path $filePath -Size $size # TEMP DISABLED
+            New-TestFile -Path $filePath -Size $size
         }
         
         $testFiles[$size] = $filePath
@@ -377,7 +377,7 @@ function Start-Benchmark {
                 Write-Host "Размер файла: $([math]::Round($fileSize/1GB, 4)) GB"
 
                 # рестарт курсора
-                foreach ($fileSize in $FileSizes) {
+                foreach ($fs in $FileSizes) {
                     Start-Sleep -Milliseconds 100
                     [System.Windows.Forms.SendKeys]::SendWait("{UP}")
                 }
