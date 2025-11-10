@@ -1,5 +1,5 @@
 param(
-    [int[]]$FileSizes = @(10MB),  # Меньшие размеры для теста
+    [int[]]$FileSizes = @(100MB),  # Меньшие размеры для теста
     [string[]]$Priorities = @("Normal"),
     [int]$Iterations = 1,
     [string]$TestPath = "C:\FarBenchmarkTest",
@@ -51,29 +51,6 @@ class BenchmarkResult {
     [double]$CopyTime
     [bool]$UseSystemCopy
     [datetime]$Timestamp
-    [string]$CPU
-    [string]$RAM
-    [string]$HDD
-}
-
-class SystemInfo {
-    [string]$CPU
-    [string]$RAM
-    [string]$HDD
-    [string]$OS
-}
-
-function Get-SystemInfo {
-    $cpu = (Get-WmiObject -Class Win32_Processor).Name
-    $ram = [math]::Round((Get-WmiObject -Class Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 2)
-    $hdd = Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='C:'"
-    
-    return [SystemInfo]@{
-        CPU = $cpu
-        RAM = "$ram GB"
-        HDD = "Size: $([math]::Round($hdd.Size/1GB, 2)) GB, Free: $([math]::Round($hdd.FreeSpace/1GB, 2)) GB"
-        OS = (Get-WmiObject -Class Win32_OperatingSystem).Caption
-    }
 }
 
 function New-TestFile {
@@ -209,19 +186,26 @@ function Measure-FarCopy {
     # Проверка завершения копирования
     $maxWaitTime = 300  # 5 минут максимум
     $waitTime = 0
+    $sourceSize = (Get-Item $SourceFile).Length
+    
+    # Ждем появления файла
     while (-not (Test-Path $destPath) -and $waitTime -lt $maxWaitTime) {
         Start-Sleep -Milliseconds 100
         $waitTime += 0.1
-        
-        # Проверяем размер файла
+    }
+    
+    # Ждем полного копирования (проверяем размер)
+    while ($waitTime -lt $maxWaitTime) {
         if (Test-Path $destPath) {
-            $sourceSize = (Get-Item $SourceFile).Length
             $destSize = (Get-Item $destPath).Length
             
             if ($destSize -eq $sourceSize) {
                 break
             }
         }
+        
+        Start-Sleep -Milliseconds 100
+        $waitTime += 0.1
     }
     
     $stopwatch.Stop()
@@ -232,8 +216,10 @@ function Measure-FarCopy {
     }
 
     # Очистка копированного файла TAB -> F8 -> ENTER
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Seconds 2
     [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Переключение на противоположную панель
+    Start-Sleep -Milliseconds 300
+    [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")   # Перемещение на файл
     Start-Sleep -Milliseconds 300
     [System.Windows.Forms.SendKeys]::SendWait("{F8}")     # Удаление
     Start-Sleep -Milliseconds 300
@@ -262,7 +248,7 @@ function Initialize-TestEnvironment {
 
 # Основная логика выполнения
 function Start-Benchmark {
-    $systemInfo = Get-SystemInfo
+
     $results = @()
     
     # Инициализация тестовой среды
@@ -286,7 +272,7 @@ function Start-Benchmark {
     # Запуск Far Manager
     Write-Host "Запуск Far Manager..."
     Start-Process -FilePath $FarPath -ArgumentList "/p $($directories.Source) /p $($directories.Destination)" -WindowStyle Maximized
-    Start-Sleep -Seconds 3
+    Start-Sleep -Seconds 2
     
     # Активация окна Far
     $farWindow = Get-Process -Name "far" | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
@@ -295,7 +281,7 @@ function Start-Benchmark {
         [Win32]::ShowWindow($farWindow.MainWindowHandle, [Win32]::SW_RESTORE)
     }
     
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 1
     
     # Тестирование для разных настроек System Copy Routine
     foreach ($useSystemCopy in @($false, $true)) {
@@ -328,9 +314,6 @@ function Start-Benchmark {
                             CopyTime = $copyTime
                             UseSystemCopy = $useSystemCopy
                             Timestamp = Get-Date
-                            CPU = $systemInfo.CPU
-                            RAM = $systemInfo.RAM
-                            HDD = $systemInfo.HDD
                         }
                         $results += $result
                         
@@ -362,67 +345,6 @@ function Start-Benchmark {
     return $results
 }
 
-# Генерация отчета
-function Export-Report {
-    param([array]$Results, [string]$OutputPath = "FarBenchmark_Report.html")
-    
-    $htmlHeader = @"
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Far Manager Benchmark Report</title>
-    <style>
-        body { font-family: Arial, sans-serif; margin: 20px; }
-        table { border-collapse: collapse; width: 100%; margin: 20px 0; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-        th { background-color: #f2f2f2; }
-        .summary { background-color: #e8f4f8; padding: 15px; margin: 10px 0; }
-        .chart { margin: 20px 0; }
-    </style>
-</head>
-<body>
-    <h1>Far Manager Benchmark Report</h1>
-    <div class="summary">
-        <h2>System Information</h2>
-        <p><strong>CPU:</strong> $($Results[0].CPU)</p>
-        <p><strong>RAM:</strong> $($Results[0].RAM)</p>
-        <p><strong>HDD:</strong> $($Results[0].HDD)</p>
-        <p><strong>Generated:</strong> $(Get-Date)</p>
-    </div>
-    <h2>Results</h2>
-    <table>
-        <tr>
-            <th>System Copy</th>
-            <th>Priority</th>
-            <th>File Size</th>
-            <th>Iteration</th>
-            <th>Time (seconds)</th>
-        </tr>
-"@
-
-    $htmlRows = ""
-    foreach ($result in $Results) {
-        $htmlRows += @"
-        <tr>
-            <td>$($result.UseSystemCopy)</td>
-            <td>$($result.Priority)</td>
-            <td>$($result.FileSize)</td>
-            <td>$($result.Iteration)</td>
-            <td>$([math]::Round($result.CopyTime, 2))</td>
-        </tr>
-"@
-    }
-
-    $htmlFooter = @"
-    </table>
-</body>
-</html>
-"@
-
-    $htmlHeader + $htmlRows + $htmlFooter | Out-File -FilePath $OutputPath -Encoding UTF8
-    Write-Host "Отчет сохранен: $OutputPath"
-}
-
 # Основное выполнение
 try {
     Write-Host "Запуск тестирования Far Manager..." -ForegroundColor Green
@@ -433,16 +355,6 @@ try {
     $csvPath = "FarBenchmark_Results.csv"
     $results | Export-Csv -Path $csvPath -Encoding UTF8 -NoTypeInformation
     Write-Host "Результаты сохранены: $csvPath"
-    
-    # Генерация HTML отчета
-    Export-Report -Results $results
-    
-    # Вывод сводки
-    Write-Host "`nСводка результатов:" -ForegroundColor Green
-    $results | Group-Object Priority, FileSize, UseSystemCopy | ForEach-Object {
-        $avgTime = [math]::Round(($_.Group | Measure-Object CopyTime -Average).Average, 2)
-        Write-Host "$($_.Name): $avgTime секунд (в среднем)"
-    }
     
 } catch {
     Write-Error "Ошибка выполнения: $_"
