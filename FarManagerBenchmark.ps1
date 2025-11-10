@@ -178,12 +178,27 @@ function Measure-FarCopy {
     if (Test-Path $destPath) {
         Remove-Item $destPath -Force
     }
+
+    $currentPanel = Get-ChildItem -Path (Get-Location) -File | Sort-Object Name
+    $FileIndex = 0
+    for ($i = 0; $i -lt $currentPanel.Count; $i++) {
+        if ($currentPanel[$i].Name -eq $fileName) {
+            $FileIndex = $i
+            break
+        }
+    }
+    $FileIndex++
+
+    Write-Host "Индекс файла $fileName = $FileIndex"
     
     # Подготовка Far к копированию DOWN_ARROW until correct file -> F5 -> ENTER 
-    Start-Sleep -Seconds 2
-    [System.Windows.Forms.SendKeys]::SendWait("{F3}")  # Просмотр для выделения
-    Start-Sleep -Milliseconds 500
-    [System.Windows.Forms.SendKeys]::SendWait("{F3}")  # Снять выделение просмотра
+    Start-Sleep -Seconds 1
+    if ($FileIndex -gt 0) {
+        for ($i = 0; $i -lt $FileIndex; $i++) {
+            [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
+            Start-Sleep -Milliseconds 100
+        }
+    }
     
     # Начало копирования
     [System.Windows.Forms.SendKeys]::SendWait("{F5}")  # Копирование
@@ -191,18 +206,12 @@ function Measure-FarCopy {
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")  # Подтверждение
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     
-    # Ожидание завершения копирования
-    do {
-        Start-Sleep -Seconds 1
-        $farProcess = Get-Process -Name "far" -ErrorAction SilentlyContinue
-    } while ($farProcess -and $farProcess.Responding -eq $false)
-    
     # Проверка завершения копирования
     $maxWaitTime = 300  # 5 минут максимум
     $waitTime = 0
     while (-not (Test-Path $destPath) -and $waitTime -lt $maxWaitTime) {
-        Start-Sleep -Seconds 2
-        $waitTime += 2
+        Start-Sleep -Milliseconds 100
+        $waitTime += 0.1
         
         # Проверяем размер файла
         if (Test-Path $destPath) {
@@ -223,6 +232,14 @@ function Measure-FarCopy {
     }
 
     # Очистка копированного файла TAB -> F8 -> ENTER
+    Start-Sleep -Milliseconds 500
+    [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Переключение на противоположную панель
+    Start-Sleep -Milliseconds 300
+    [System.Windows.Forms.SendKeys]::SendWait("{F8}")     # Удаление
+    Start-Sleep -Milliseconds 300
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")  # Подтверждение удаления
+    Start-Sleep -Milliseconds 300
+    [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Возврат на исходную панель
     
     return $stopwatch.Elapsed.TotalSeconds
 }
@@ -269,7 +286,7 @@ function Start-Benchmark {
     # Запуск Far Manager
     Write-Host "Запуск Far Manager..."
     Start-Process -FilePath $FarPath -ArgumentList "/p $($directories.Source) /p $($directories.Destination)" -WindowStyle Maximized
-    Start-Sleep -Seconds 5
+    Start-Sleep -Seconds 3
     
     # Активация окна Far
     $farWindow = Get-Process -Name "far" | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
