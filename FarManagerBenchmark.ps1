@@ -1,9 +1,10 @@
 param(
-    [int[]]$FileSizes = @(100MB),  # Меньшие размеры для теста
-    [string[]]$Priorities = @("Normal"),
-    [int]$Iterations = 1,
+    [int[]]$FileSizes = @(100MB, 200MB),  # Меньшие размеры для теста
+    [string[]]$Priorities = @("Normal", "Low"),
+    [int]$Iterations = 2,
     [string]$TestPath = "C:\FarBenchmarkTest",
-    [string]$FarPath = "C:\Program Files\Far Manager\Far.exe"
+    [string]$FarPath = "C:\Program Files\Far Manager\Far.exe",
+    [string]$OutputCsvPath = "FarBenchmark_Results.csv"
 )
 
 # param(
@@ -11,7 +12,8 @@ param(
 #     [string[]]$Priorities = @("Low", "Normal", "High", "RealTime"),
 #     [int]$Iterations = 3,
 #     [string]$TestPath = "C:\FarBenchmark",
-#     [string]$FarPath = "C:\Program Files\Far Manager\Far.exe"
+#     [string]$FarPath = "C:\Program Files\Far Manager\Far.exe",
+#     [string]$OutputCsvPath = "FarBenchmark_Results.csv"
 # )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -51,6 +53,22 @@ class BenchmarkResult {
     [double]$CopyTime
     [bool]$UseSystemCopy
     [datetime]$Timestamp
+    
+    BenchmarkResult() {}
+    
+    BenchmarkResult([string]$priority, [string]$fileSize, [int]$iteration, [double]$copyTime, [bool]$useSystemCopy, [datetime]$timestamp) {
+        $this.Priority = $priority
+        $this.FileSize = $fileSize
+        $this.Iteration = $iteration
+        $this.CopyTime = $copyTime
+        $this.UseSystemCopy = $useSystemCopy
+        $this.Timestamp = $timestamp
+    }
+    
+    # Метод для форматированного вывода
+    [string] ToString() {
+        return "$($this.Priority),$($this.FileSize),$($this.Iteration),$($this.CopyTime),$($this.UseSystemCopy),$($this.Timestamp)"
+    }
 }
 
 function New-TestFile {
@@ -99,22 +117,22 @@ function Set-FarSystemCopyConfig {
     Write-Host "Настройка Far: Use system copy routine = $Enable"
     
     # Даем время для активации окна Far Manager
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 1
     
     # Последовательность действий для настройки:
     # F9 -> O -> Y -> TAB -> Space -> Enter
     
     # F9 - открытие верхнего меню
     [System.Windows.Forms.SendKeys]::SendWait("{F9}")
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 300
     
-    # O - выбор меню Options (первая буква обычно выбирает пункт)
+    # O - выбор меню Options
     [System.Windows.Forms.SendKeys]::SendWait("O")
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 300
     
     # Y - выбор подменю System Settings  
     [System.Windows.Forms.SendKeys]::SendWait("Y")
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 300
     
     # TAB - один раз для перехода к чекбоксу "Use system copy routine"
     [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
@@ -122,11 +140,9 @@ function Set-FarSystemCopyConfig {
     
     # Space - установка/снятие галочки
     if ($Enable) {
-        # Если галочка не установлена - устанавливаем
         [System.Windows.Forms.SendKeys]::SendWait(" ")
         Write-Host "  Галочка 'Use system copy routine' установлена"
     } else {
-        # Если галочка установлена - снимаем  
         [System.Windows.Forms.SendKeys]::SendWait(" ")
         Write-Host "  Галочка 'Use system copy routine' снята"
     }
@@ -134,7 +150,7 @@ function Set-FarSystemCopyConfig {
     
     # Enter - сохранение настроек и закрытие диалога
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-    Start-Sleep -Seconds 1
+    Start-Sleep -Milliseconds 300
     
     Write-Host "  Настройка применена успешно"
 }
@@ -169,7 +185,7 @@ function Measure-FarCopy {
     Write-Host "Индекс файла $fileName = $FileIndex"
     
     # Подготовка Far к копированию DOWN_ARROW until correct file -> F5 -> ENTER 
-    Start-Sleep -Seconds 1
+    Start-Sleep -Milliseconds 300
     if ($FileIndex -gt 0) {
         for ($i = 0; $i -lt $FileIndex; $i++) {
             [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
@@ -179,7 +195,7 @@ function Measure-FarCopy {
     
     # Начало копирования
     [System.Windows.Forms.SendKeys]::SendWait("{F5}")  # Копирование
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 300
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")  # Подтверждение
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     
@@ -246,10 +262,75 @@ function Initialize-TestEnvironment {
     }
 }
 
+function Export-BenchmarkResultsToCsv {
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [System.Collections.ArrayList]$Results,
+        [string]$OutputPath
+    )
+    
+    if ($null -eq $Results -or $Results.Count -eq 0) {
+        Write-Warning "Нет результатов для экспорта"
+        return
+    }
+    
+    try {
+        # Преобразуем объекты BenchmarkResult в PSCustomObject для правильного экспорта
+        $exportData = $Results | ForEach-Object {
+            [PSCustomObject]@{
+                Priority = $_.Priority
+                FileSize = $_.FileSize
+                Iteration = $_.Iteration
+                CopyTime = $_.CopyTime
+                UseSystemCopy = $_.UseSystemCopy
+                Timestamp = $_.Timestamp
+            }
+        }
+        
+        # Экспорт в CSV с заголовками
+        $exportData | Export-Csv -Path $OutputPath -Encoding UTF8 -NoTypeInformation -Force
+        
+        Write-Host "`n=== РЕЗУЛЬТАТЫ СОХРАНЕНЫ ===" -ForegroundColor Green
+        Write-Host "Файл: $OutputPath" -ForegroundColor Cyan
+        Write-Host "Всего записей: $($Results.Count)" -ForegroundColor Cyan
+        
+        # Статистика по результатам
+        Write-Host "`n=== СТАТИСТИКА ===" -ForegroundColor Yellow
+        
+        # Группировка по UseSystemCopy
+        $groupedBySystemCopy = $Results | Group-Object UseSystemCopy
+        foreach ($group in $groupedBySystemCopy) {
+            $mode = if ($group.Name -eq "True") { "С System Copy" } else { "Без System Copy" }
+            $avgTime = ($group.Group | Measure-Object -Property CopyTime -Average).Average
+            Write-Host "$mode - Среднее время: $([math]::Round($avgTime, 4)) сек" -ForegroundColor Cyan
+        }
+        
+        # Группировка по приоритетам
+        Write-Host "`nПо приоритетам:" -ForegroundColor Yellow
+        $groupedByPriority = $Results | Group-Object Priority
+        foreach ($group in $groupedByPriority) {
+            $avgTime = ($group.Group | Measure-Object -Property CopyTime -Average).Average
+            Write-Host "  $($group.Name): $([math]::Round($avgTime, 4)) сек (среднее)" -ForegroundColor Cyan
+        }
+        
+        # Лучший результат
+        $bestResult = $Results | Sort-Object CopyTime | Select-Object -First 1
+        Write-Host "`nЛучший результат:" -ForegroundColor Green
+        Write-Host "  Приоритет: $($bestResult.Priority)" -ForegroundColor Cyan
+        Write-Host "  Размер файла: $($bestResult.FileSize)" -ForegroundColor Cyan
+        Write-Host "  System Copy: $($bestResult.UseSystemCopy)" -ForegroundColor Cyan
+        Write-Host "  Время: $([math]::Round($bestResult.CopyTime, 4)) сек" -ForegroundColor Cyan
+        
+    } catch {
+        Write-Error "Ошибка при экспорте результатов: $_"
+    }
+}
+
 # Основная логика выполнения
 function Start-Benchmark {
 
-    $results = @()
+    $results = New-Object System.Collections.ArrayList
     
     # Инициализация тестовой среды
     $directories = Initialize-TestEnvironment -TestPath $TestPath
@@ -281,8 +362,6 @@ function Start-Benchmark {
         [Win32]::ShowWindow($farWindow.MainWindowHandle, [Win32]::SW_RESTORE)
     }
     
-    Start-Sleep -Seconds 1
-    
     # Тестирование для разных настроек System Copy Routine
     foreach ($useSystemCopy in @($false, $true)) {
         if ($useSystemCopy) {
@@ -307,22 +386,22 @@ function Start-Benchmark {
                     $copyTime = Measure-FarCopy -SourceFile $filePath -DestFolder $directories.Destination -Priority $priority
                     
                     if ($copyTime) {
-                        $result = [BenchmarkResult]@{
-                            Priority = $priority
-                            FileSize = "$($fileSize/1GB)GB"
-                            Iteration = $i
-                            CopyTime = $copyTime
-                            UseSystemCopy = $useSystemCopy
-                            Timestamp = Get-Date
-                        }
-                        $results += $result
+                        $result = [BenchmarkResult]::new(
+                            $priority,
+                            "$($fileSize/1GB)GB",
+                            $i,
+                            $copyTime,
+                            $useSystemCopy,
+                            (Get-Date)
+                        )
+                        [void]$results.Add($result)
                         
-                        Write-Host "    Время копирования: $copyTime секунд" -ForegroundColor Cyan
+                        Write-Host "    Время копирования: $([math]::Round($copyTime, 4)) секунд" -ForegroundColor Cyan
                     }
                     
                     # Ожидание между итерациями
                     if ($i -lt $Iterations) {
-                        Start-Sleep -Seconds 5
+                        Start-Sleep -Seconds 3
                     }
                 }
                 
@@ -347,18 +426,24 @@ function Start-Benchmark {
 
 # Основное выполнение
 try {
-    Write-Host "Запуск тестирования Far Manager..." -ForegroundColor Green
+    Write-Host "=== ЗАПУСК ТЕСТИРОВАНИЯ FAR MANAGER ===" -ForegroundColor Green
+    Write-Host ""
     
     $results = Start-Benchmark
     
-    # Экспорт результатов
-    $csvPath = "FarBenchmark_Results.csv"
-    $results | Export-Csv -Path $csvPath -Encoding UTF8 -NoTypeInformation
-    Write-Host "Результаты сохранены: $csvPath"
+    # Экспорт результатов в CSV
+    if ($null -ne $results -and $results.Count -gt 0) {
+        Export-BenchmarkResultsToCsv -Results $results -OutputPath $OutputCsvPath
+    } else {
+        Write-Warning "Тестирование не дало результатов"
+    }
     
 } catch {
     Write-Error "Ошибка выполнения: $_"
+    Write-Error $_.ScriptStackTrace
 } finally {
     # Завершение Far Manager на всякий случай
     Get-Process -Name "far" -ErrorAction SilentlyContinue | Stop-Process -Force
+    
+    Write-Host "`n=== ТЕСТИРОВАНИЕ ЗАВЕРШЕНО ===" -ForegroundColor Green
 }
