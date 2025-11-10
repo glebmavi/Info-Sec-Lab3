@@ -1,7 +1,7 @@
 param(
     [int64[]]$FileSizes = @(1GB, 4GB, 10GB),
-    [string[]]$Priorities = @("Low", "Normal", "High", "RealTime"),
-    [int]$Iterations = 5,
+    [string[]]$Priorities = @("RealTime", "High", "Normal", "Low"),
+    [int]$Iterations = 4,
     [string]$TestPath = "C:\FarBenchmarkTest",
     [string]$FarPath = "C:\Program Files\Far Manager\Far.exe",
     [string]$OutputCsvPath = "FarBenchmark_Results.csv"
@@ -104,13 +104,13 @@ function Set-FarPriority {
     if ($process) {
         $process.PriorityClass = $priorityMap[$Priority]
         
-        # Verify the change
+        # Проверка установки приоритета
         $updatedProcess = Get-Process -Id $process.Id
         if ($updatedProcess.PriorityClass -eq $priorityMap[$Priority]) {
-            Write-Host "Priority successfully set to: $Priority"
+            Write-Host "Приоритет успешно установлен: $Priority"
             return $true
         } else {
-            Write-Warning "Failed to set priority. Current: $($updatedProcess.PriorityClass)"
+            Write-Warning "Не удалось установить приоритет. Текущий приоритет: $($updatedProcess.PriorityClass)"
             return $false
         }
     }
@@ -124,9 +124,7 @@ function Set-FarSystemCopyConfig {
     # Даем время для активации окна Far Manager
     Start-Sleep -Seconds 1
     
-    # Последовательность действий для настройки:
-    # F9 -> O -> Y -> TAB -> Space -> Enter
-    
+    # Последовательность действий для настройки:    
     # F9 - открытие верхнего меню
     [System.Windows.Forms.SendKeys]::SendWait("{F9}")
     Start-Sleep -Milliseconds 300
@@ -169,7 +167,6 @@ function Measure-FarCopy {
         [int]$Iteration
     )
     
-    # Установка приоритета
     Set-FarPriority -Priority $Priority
     Start-Sleep -Milliseconds 500
     
@@ -178,11 +175,10 @@ function Measure-FarCopy {
     $destPath = Join-Path $DestFolder $fileName
     if (Test-Path $destPath) {
         Remove-Item $destPath -Force | Out-Null
+        Start-Sleep -Milliseconds 500
     }
 
-    $currentPanel = Get-ChildItem -Path ($SourceDir) -File | Sort-Object Name
-
-    Write-Host "currentPanel: $currentPanel"
+    $currentPanel = Get-ChildItem -Path $SourceDir -File | Sort-Object Name
 
     $FileIndex = 0
     for ($i = 0; $i -lt $currentPanel.Count; $i++) {
@@ -195,64 +191,78 @@ function Measure-FarCopy {
 
     Write-Host "Индекс файла $fileName = $FileIndex"
     
-    # Подготовка Far к копированию DOWN until correct file -> F5 -> ENTER 
+    # Подготовка Far к копированию
     Start-Sleep -Milliseconds 1000
-    if ($FileIndex -gt 0 -and $Iteration -eq 1) {
+    
+    if ($Iteration -eq 1) {
         for ($i = 0; $i -lt $FileIndex; $i++) {
             [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
-            Start-Sleep -Milliseconds 100
+            Start-Sleep -Milliseconds 50
         }
+        Start-Sleep -Milliseconds 100
     }
     
-    # Начало копирования
+    Start-Sleep -Milliseconds 500
+    
     [System.Windows.Forms.SendKeys]::SendWait("{F5}")  # Копирование
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 500
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")  # Подтверждение
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     
-    # Проверка завершения копирования
-    $maxWaitTime = 300  # 5 минут максимум
-    $waitTime = 0
+    $maxWaitTime = 120
+    $checkInterval = 200
     $sourceSize = (Get-Item $SourceFile).Length
+    $copyCompleted = $false
     
     # Ждем появления файла
-    while (-not (Test-Path $destPath) -and $waitTime -lt $maxWaitTime) {
-        Start-Sleep -Milliseconds 100
-        $waitTime += 0.1
-    }
-    
-    # Ждем полного копирования (проверяем размер)
-    while ($waitTime -lt $maxWaitTime) {
+    for ($i = 0; $i -le ($maxWaitTime * 1000 / $checkInterval); $i++) {
+        Start-Sleep -Milliseconds $checkInterval
+        
         if (Test-Path $destPath) {
-            $destSize = (Get-Item $destPath).Length
-            
-            if ($destSize -eq $sourceSize) {
-                break
+            try {
+                $destSize = (Get-Item $destPath).Length
+                
+                # Проверка на открытую запись
+                $isFileLocked = $false
+                try {
+                    [System.IO.File]::OpenWrite($destPath).Close()
+                } catch {
+                    $isFileLocked = $true
+                }
+                
+                if ($destSize -eq $sourceSize -and !$isFileLocked) {
+                    Start-Sleep -Milliseconds 100
+                    
+                    $finalSize = (Get-Item $destPath).Length
+                    if ($finalSize -eq $sourceSize) {
+                        $copyCompleted = $true
+                        break
+                    }
+                }
+            } catch {
+
             }
         }
-        
-        Start-Sleep -Milliseconds 100
-        $waitTime += 0.1
     }
     
     $stopwatch.Stop()
     
-    if ($waitTime -ge $maxWaitTime) {
-        Write-Warning "Копирование заняло слишком много времени, возможно зависло"
+    if (-not $copyCompleted) {
+        Write-Warning "Копирование не завершено в течение $maxWaitTime секунд"
+        if (Test-Path $destPath) {
+            $finalSize = (Get-Item $destPath).Length
+            Write-Warning "Файл скопирован частично: $([math]::Round($finalSize/1MB, 2)) MB из $([math]::Round($sourceSize/1MB, 2)) MB"
+        }
         return $null
     }
 
-    # Очистка копированного файла TAB -> F8 -> ENTER
-    Start-Sleep -Seconds $([math]::Max($waitTime, 2))
-    [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Переключение на противоположную панель
-    Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")   # Перемещение на файл
-    Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.SendKeys]::SendWait("{F8}")     # Удаление
-    Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")  # Подтверждение удаления
-    Start-Sleep -Milliseconds 1000
-    [System.Windows.Forms.SendKeys]::SendWait("{TAB}")    # Возврат на исходную панель
+    # Очистка целевой папки
+    $fileName = [System.IO.Path]::GetFileName($SourceFile)
+    $destPath = Join-Path $DestFolder $fileName
+    if (Test-Path $destPath) {
+        Remove-Item $destPath -Force | Out-Null
+        Start-Sleep -Milliseconds 500
+    }
     
     return $stopwatch.Elapsed.TotalSeconds
 }
@@ -305,33 +315,6 @@ function Export-BenchmarkResultsToCsv {
         Write-Host "`n=== РЕЗУЛЬТАТЫ СОХРАНЕНЫ ===" -ForegroundColor Green
         Write-Host "Файл: $OutputPath" -ForegroundColor Cyan
         Write-Host "Всего записей: $($Results.Count)" -ForegroundColor Cyan
-        
-        # Статистика по результатам
-        Write-Host "`n=== СТАТИСТИКА ===" -ForegroundColor Yellow
-        
-        # Группировка по UseSystemCopy
-        $groupedBySystemCopy = $Results | Group-Object UseSystemCopy
-        foreach ($group in $groupedBySystemCopy) {
-            $mode = if ($group.Name -eq "True") { "С System Copy" } else { "Без System Copy" }
-            $avgTime = ($group.Group | Measure-Object -Property CopyTime -Average).Average
-            Write-Host "$mode - Среднее время: $([math]::Round($avgTime, 4)) сек" -ForegroundColor Cyan
-        }
-        
-        # Группировка по приоритетам
-        Write-Host "`nПо приоритетам:" -ForegroundColor Yellow
-        $groupedByPriority = $Results | Group-Object Priority
-        foreach ($group in $groupedByPriority) {
-            $avgTime = ($group.Group | Measure-Object -Property CopyTime -Average).Average
-            Write-Host "  $($group.Name): $([math]::Round($avgTime, 4)) сек (среднее)" -ForegroundColor Cyan
-        }
-        
-        # Лучший результат
-        $bestResult = $Results | Sort-Object CopyTime | Select-Object -First 1
-        Write-Host "`nЛучший результат:" -ForegroundColor Green
-        Write-Host "  Приоритет: $($bestResult.Priority)" -ForegroundColor Cyan
-        Write-Host "  Размер файла: $($bestResult.FileSize)" -ForegroundColor Cyan
-        Write-Host "  System Copy: $($bestResult.UseSystemCopy)" -ForegroundColor Cyan
-        Write-Host "  Время: $([math]::Round($bestResult.CopyTime, 4)) сек" -ForegroundColor Cyan
         
     } catch {
         Write-Error "Ошибка при экспорте результатов: $_"
